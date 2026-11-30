@@ -1,0 +1,334 @@
+# Pomodoro timer (voice-controlled). Added 2026-11-23.
+# Step 1: helpers. The cycle, scripts and voice intents are added below in later steps.
+
+timer:
+  pomodoro:
+    name: Pomodoro
+    icon: mdi:timer-outline
+    duration: "00:25:00"
+    restore: true
+
+counter:
+  pomodoro_rounds:
+    name: Pomodoro rounds
+    icon: mdi:counter
+    initial: 0
+    step: 1
+    minimum: 0
+    restore: true
+
+input_select:
+  pomodoro_phase:
+    name: Pomodoro phase
+    icon: mdi:progress-clock
+    options:
+      - Idle
+      - Work
+      - Short break
+      - Long break
+
+# ---------------------------------------------------------------------------
+# Step 2: the cycle.
+# counter.pomodoro_rounds = the current work round (1-4); 0 when Idle.
+# Phase lengths live ONLY in script.pomodoro_begin_phase -> durations.
+
+script:
+  pomodoro_begin_phase:
+    alias: "Pomodoro: begin phase (internal)"
+    mode: queued
+    fields:
+      phase:
+        description: "Work, Short break or Long break"
+    variables:
+      durations:
+        Work: "00:25:00"
+        Short break: "00:05:00"
+        Long break: "00:15:00"
+    sequence:
+      - action: input_select.select_option
+        target: { entity_id: input_select.pomodoro_phase }
+        data: { option: "{{ phase }}" }
+      - action: timer.start
+        target: { entity_id: timer.pomodoro }
+        data: { duration: "{{ durations[phase] }}" }
+
+  pomodoro_advance:
+    alias: "Pomodoro: go to next phase (internal)"
+    mode: queued
+    sequence:
+      - variables:
+          phase: "{{ states('input_select.pomodoro_phase') }}"
+          rounds: "{{ states('counter.pomodoro_rounds') | int(0) }}"
+      - choose:
+          - conditions: "{{ phase == 'Work' and rounds >= 4 }}"
+            sequence:
+              - action: script.pomodoro_begin_phase
+                data: { phase: Long break }
+          - conditions: "{{ phase == 'Work' }}"
+            sequence:
+              - action: script.pomodoro_begin_phase
+                data: { phase: Short break }
+          - conditions: "{{ phase == 'Short break' }}"
+            sequence:
+              - action: counter.increment
+                target: { entity_id: counter.pomodoro_rounds }
+              - action: script.pomodoro_begin_phase
+                data: { phase: Work }
+          - conditions: "{{ phase == 'Long break' }}"
+            sequence:
+              - action: counter.reset
+                target: { entity_id: counter.pomodoro_rounds }
+              - action: counter.increment
+                target: { entity_id: counter.pomodoro_rounds }
+              - action: script.pomodoro_begin_phase
+                data: { phase: Work }
+
+  pomodoro_start:
+    alias: "Pomodoro: start"
+    mode: single
+    sequence:
+      - choose:
+          - conditions: "{{ is_state('timer.pomodoro', 'paused') }}"
+            sequence:
+              - action: timer.start
+                target: { entity_id: timer.pomodoro }
+          # Only begin a new cycle from Idle. Mid-cycle (running, or between two phases) = do nothing.
+          - conditions: "{{ is_state('input_select.pomodoro_phase', 'Idle') }}"
+            sequence:
+              - action: counter.reset
+                target: { entity_id: counter.pomodoro_rounds }
+              - action: counter.increment
+                target: { entity_id: counter.pomodoro_rounds }
+              - action: script.pomodoro_begin_phase
+                data: { phase: Work }
+
+  pomodoro_pause:
+    alias: "Pomodoro: pause"
+    mode: single
+    sequence:
+      - condition: state
+        entity_id: timer.pomodoro
+        state: active
+      - action: timer.pause
+        target: { entity_id: timer.pomodoro }
+
+  pomodoro_resume:
+    alias: "Pomodoro: resume"
+    mode: single
+    sequence:
+      - condition: state
+        entity_id: timer.pomodoro
+        state: paused
+      - action: timer.start
+        target: { entity_id: timer.pomodoro }
+
+  pomodoro_stop:
+    alias: "Pomodoro: stop"
+    mode: single
+    sequence:
+      - action: timer.cancel
+        target: { entity_id: timer.pomodoro }
+      - action: input_select.select_option
+        target: { entity_id: input_select.pomodoro_phase }
+        data: { option: Idle }
+      - action: counter.reset
+        target: { entity_id: counter.pomodoro_rounds }
+
+  pomodoro_skip:
+    alias: "Pomodoro: skip to next phase"
+    mode: single
+    sequence:
+      - condition: template
+        value_template: "{{ not is_state('input_select.pomodoro_phase', 'Idle') }}"
+      # Cancel (not finish) so timer.finished doesn't fire: only phases that run out on their own
+      # are announced; a voice skip already gets its own spoken reply.
+      - action: timer.cancel
+        target: { entity_id: timer.pomodoro }
+      - action: script.pomodoro_advance
+
+  # Step 7: the one line spoken at a phase change. Minutes come from the timer, not a second list.
+  pomodoro_announce:
+    alias: "Pomodoro: announce phase (internal)"
+    mode: queued
+    sequence:
+      - variables:
+          phase: "{{ states('input_select.pomodoro_phase') }}"
+          r: "{{ states('counter.pomodoro_rounds') | int(0) }}"
+          mins: "{{ (as_timedelta(state_attr('timer.pomodoro', 'duration') or '0:00:00').total_seconds() / 60) | round(0, 'ceil') | int }}"
+          message: >-
+            {% if phase == 'Work' %}Back to work, round {{ r }} of 4.
+            {% elif phase == 'Short break' %}Break time, {{ mins }} minutes.
+            {% elif phase == 'Long break' %}Long break, {{ mins }} minutes.
+            {% endif %}
+      - condition: template
+        value_template: "{{ message | trim != '' }}"
+      # Right after a restart the satellite may still be connecting.
+      - wait_template: "{{ states('assist_satellite.ultron_assist_satellite') not in ['unavailable', 'unknown'] }}"
+        timeout: 60
+        continue_on_timeout: false
+      - action: assist_satellite.announce
+        continue_on_error: true
+        target: { entity_id: assist_satellite.ultron_assist_satellite }
+        data:
+          message: "{{ message | trim }}"
+          preannounce: false
+
+  # Step 6: one place that words the status, e.g. "Work, round 2 of 4, 12 minutes left."
+  # Returns {"text": ...}. Minutes come from the timer itself, not from the durations list.
+  pomodoro_describe:
+    alias: "Pomodoro: describe status (internal)"
+    mode: parallel
+    sequence:
+      - variables:
+          result: >-
+            {% set phase = states('input_select.pomodoro_phase') %}
+            {% set r = states('counter.pomodoro_rounds') | int(0) %}
+            {% set t = states('timer.pomodoro') %}
+            {% if t == 'active' %}
+              {% set secs = (as_datetime(state_attr('timer.pomodoro', 'finishes_at')) - now()).total_seconds() %}
+            {% elif t == 'paused' %}
+              {% set secs = as_timedelta(state_attr('timer.pomodoro', 'remaining')).total_seconds() %}
+            {% else %}
+              {% set secs = 0 %}
+            {% endif %}
+            {% if phase == 'Idle' %}
+              {% set text = 'No pomodoro is running.' %}
+            {% else %}
+              {% set left = 'less than a minute left' if secs < 60 else
+                 ((secs / 60) | round(0, 'ceil') | int) ~ ' minutes left' %}
+              {% set text = ('Paused. ' if t == 'paused' else '') ~ phase ~ ', round ' ~ r ~ ' of 4, ' ~ left ~ '.' %}
+            {% endif %}
+            {{ {'text': text} }}
+      - stop: done
+        response_variable: result
+
+automation:
+  - id: pomodoro_phase_finished
+    alias: "Pomodoro: phase finished -> next phase"
+    mode: queued
+    triggers:
+      - trigger: event
+        event_type: timer.finished
+        event_data: { entity_id: timer.pomodoro }
+    conditions:
+      - condition: template
+        value_template: "{{ not is_state('input_select.pomodoro_phase', 'Idle') }}"
+    actions:
+      - action: script.pomodoro_advance
+      - action: script.pomodoro_announce
+
+  # If a phase ran out while HA was restarting, the finished event can fire before
+  # automations load. On startup: phase says we're mid-cycle but the timer is idle -> advance.
+  - id: pomodoro_catch_up_after_restart
+    alias: "Pomodoro: catch up after restart"
+    mode: single
+    triggers:
+      - trigger: homeassistant
+        event: start
+    conditions:
+      - condition: template
+        value_template: "{{ not is_state('input_select.pomodoro_phase', 'Idle') }}"
+      - condition: state
+        entity_id: timer.pomodoro
+        state: idle
+    actions:
+      - action: script.pomodoro_advance
+      - action: script.pomodoro_announce
+
+# ---------------------------------------------------------------------------
+# Step 6: voice commands. Sentences: custom_sentences/en/pomodoro.yaml.
+# Each one calls the tested scripts above, then replies with one short line.
+intent_script:
+  PomodoroStart:
+    action:
+      - variables:
+          before: "{{ states('input_select.pomodoro_phase') }}"
+          was_paused: "{{ is_state('timer.pomodoro', 'paused') }}"
+      - action: script.pomodoro_start
+      - action: script.pomodoro_describe
+        response_variable: d
+      - variables:
+          out:
+            text: >-
+              {% if was_paused %}Resuming. {{ d.text }}{% elif before == 'Idle' %}Pomodoro started. {{ d.text }}{% else %}A pomodoro is already running. {{ d.text }}{% endif %}
+      - stop: done
+        response_variable: out
+    speech:
+      text: "{{ action_response.text }}"
+
+  PomodoroPause:
+    action:
+      - variables:
+          was: "{{ states('timer.pomodoro') }}"
+      - action: script.pomodoro_pause
+      - action: script.pomodoro_describe
+        response_variable: d
+      - variables:
+          out:
+            text: >-
+              {% if was == 'active' %}{{ d.text }}{% elif was == 'paused' %}It's already paused.{% else %}No pomodoro is running.{% endif %}
+      - stop: done
+        response_variable: out
+    speech:
+      text: "{{ action_response.text }}"
+
+  PomodoroResume:
+    action:
+      - variables:
+          was: "{{ states('timer.pomodoro') }}"
+      - action: script.pomodoro_resume
+      - action: script.pomodoro_describe
+        response_variable: d
+      - variables:
+          out:
+            text: >-
+              {% if was == 'paused' %}Resuming. {{ d.text }}{% elif was == 'active' %}It's already running. {{ d.text }}{% else %}No pomodoro is running.{% endif %}
+      - stop: done
+        response_variable: out
+    speech:
+      text: "{{ action_response.text }}"
+
+  PomodoroStop:
+    action:
+      - variables:
+          was_idle: "{{ is_state('input_select.pomodoro_phase', 'Idle') }}"
+      - action: script.pomodoro_stop
+      - variables:
+          out:
+            text: "{{ 'No pomodoro is running.' if was_idle else 'Pomodoro stopped.' }}"
+      - stop: done
+        response_variable: out
+    speech:
+      text: "{{ action_response.text }}"
+
+  PomodoroSkip:
+    action:
+      - variables:
+          before: "{{ states('input_select.pomodoro_phase') }}"
+          before_round: "{{ states('counter.pomodoro_rounds') }}"
+      - action: script.pomodoro_skip
+      # Skip starts the next phase itself; this wait is only a safety net (max 5 s).
+      - if: "{{ before != 'Idle' }}"
+        then:
+          - wait_template: >-
+              {{ is_state('timer.pomodoro', 'active') and
+                 (states('input_select.pomodoro_phase') != before or states('counter.pomodoro_rounds') != before_round) }}
+            timeout: 5
+      - action: script.pomodoro_describe
+        response_variable: d
+      - variables:
+          out:
+            text: "{{ 'No pomodoro is running.' if before == 'Idle' else 'Skipped. ' ~ d.text }}"
+      - stop: done
+        response_variable: out
+    speech:
+      text: "{{ action_response.text }}"
+
+  PomodoroStatus:
+    action:
+      - action: script.pomodoro_describe
+        response_variable: d
+      - stop: done
+        response_variable: d
+    speech:
+      text: "{{ action_response.text }}"

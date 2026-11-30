@@ -1,0 +1,41 @@
+# --- Secrets: never commit ---
+secrets.yaml
+*secret*
+*token*
+*password*
+*passwd*
+*credential*
+*.key
+*.pem
+.cloud/
+
+# --- Internal state (holds login tokens and device keys) ---
+.storage/
+
+# --- Databases ---
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# --- Logs ---
+*.log
+*.log.*
+home-assistant.log*
+
+# --- Backups ---
+backups/
+*.tar
+*.bak
+*.bak-*
+*.backup
+
+# --- Generated / downloaded folders ---
+tts/
+deps/
+.cache/
+__pycache__/
+
+# --- Runtime files ---
+.ha_run.lock

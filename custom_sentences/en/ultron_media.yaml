@@ -1,0 +1,67 @@
+# Stage 3 — spoken media commands. Handled by intent_script in packages/ultron_media.yaml.
+language: en
+intents:
+  UltronMediaPlay:
+    data:
+      - sentences:
+          - "play [some] {query}"
+          - "put on [some] {query}"
+  UltronMediaSkip:
+    data:
+      - sentences:
+          - "skip [this|that] [one|video|<media>]"
+          - "(next|another|different) one"
+          - "try (another|a different) one"
+          - "not (this|that) one"
+          - "something else"
+          - "this one has no sound"
+  UltronMediaSave:
+    data:
+      - sentences:
+          - "(remember|save|keep) (this|that) [one|video|<media>]"
+          - "[make] (this|that) [one] [is] [a|my] favorite"
+          - "I like (this|that) [one]"
+  UltronBluetoothPair:
+    data:
+      - sentences:
+          - "[turn on|start|enter] bluetooth pairing [mode]"
+          - "pair [a|my] (phone|device)"
+          - "connect [a|my] (phone|device)"
+          - "(start|enter) pairing [mode]"
+  UltronMediaPause:
+    data:
+      - sentences:
+          - "pause [the] [<media>]"
+  UltronMediaResume:
+    data:
+      - sentences:
+          - "(resume|unpause|continue) [the] [<media>]"
+          - "keep playing"
+          - "play"
+  UltronMediaStop:
+    data:
+      - sentences:
+          - "stop [the] [<media>]"
+          - "turn off the <media>"
+  UltronMediaVolume:
+    data:
+      - sentences:
+          - "[set] [the] volume [to] {level}[%| percent]"
+          - "volume {level}[%| percent]"
+  UltronMediaLouder:
+    data:
+      - sentences:
+          - "(louder|volume up|turn it up|turn up the (music|volume|sound))"
+  UltronMediaQuieter:
+    data:
+      - sentences:
+          - "(quieter|softer|volume down|turn it down|turn down the (music|volume|sound))"
+lists:
+  query:
+    wildcard: true
+  level:
+    range:
+      from: 0
+      to: 100
+expansion_rules:
+  media: "(music|video|ambiance|ambience|playback|sound|sounds)"

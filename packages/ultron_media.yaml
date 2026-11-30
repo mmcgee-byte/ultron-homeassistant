@@ -1,0 +1,151 @@
+# Stage 3 — media. Talks to the ultron-media daemon on 127.0.0.1:8770.
+# Voice sentences are in custom_sentences/en/ultron_media.yaml.
+
+rest_command:
+  ultron_media:
+    url: "http://127.0.0.1:8770/{{ path }}"
+    method: POST
+    headers:
+      Authorization: !secret ultron_media_auth
+    content_type: application/json
+    payload: "{{ body | default('{}') }}"
+    timeout: 60
+
+script:
+  ultron_media_play:
+    alias: "Ultron: play"
+    fields:
+      query: { description: "What to play, e.g. rainy coffee shop", example: "rainy coffee shop" }
+      mode: { description: "auto, video or audio", example: "auto" }
+    sequence:
+      - action: rest_command.ultron_media
+        data:
+          path: play
+          body: "{{ {'query': query, 'mode': mode | default('auto')} | to_json }}"
+  ultron_media_pause:
+    alias: "Ultron: pause / resume"
+    sequence:
+      - action: rest_command.ultron_media
+        data: { path: toggle }
+  ultron_media_stop:
+    alias: "Ultron: stop media"
+    sequence:
+      - action: rest_command.ultron_media
+        data: { path: stop }
+  ultron_media_volume:
+    alias: "Ultron: media volume"
+    fields:
+      level: { description: "0-100", example: 30 }
+    sequence:
+      - action: rest_command.ultron_media
+        data:
+          path: volume
+          body: "{{ {'level': level | int} | to_json }}"
+  ultron_media_fade_out:
+    alias: "Ultron: fade out and stop"
+    fields:
+      seconds: { description: "Fade length", example: 20 }
+    sequence:
+      - action: rest_command.ultron_media
+        data:
+          path: fade
+          body: "{{ {'to': 0, 'seconds': seconds | default(20), 'stop': true} | to_json }}"
+
+intent_script:
+  UltronMediaPlay:
+    action:
+      - action: rest_command.ultron_media
+        data:
+          path: play
+          body: "{{ {'query': query} | to_json }}"
+        response_variable: r
+      - stop: done
+        response_variable: r
+    speech:
+      text: >-
+        {% if action_response.status == 200 %}Playing {{ action_response.content.query }}{{ ', audio only' if action_response.content.mode == 'audio' and not (query is search('music|song|playlist|radio|mix|beats')) else '' }}.{% else %}Sorry, I couldn't find {{ query }}.{% endif %}
+  UltronMediaSkip:
+    action:
+      - action: rest_command.ultron_media
+        data: { path: skip }
+        response_variable: r
+      - stop: done
+        response_variable: r
+    speech:
+      text: >-
+        {% if action_response.status == 200 %}OK, I won't play that one again. Trying another.{% else %}Sorry, I don't have another choice.{% endif %}
+  UltronMediaSave:
+    action:
+      - action: rest_command.ultron_media
+        data: { path: save }
+        response_variable: r
+      - stop: done
+        response_variable: r
+    speech:
+      text: >-
+        {% if action_response.status == 200 %}Saved. I'll play this one next time you ask for {{ action_response.content.query }}.{% else %}Nothing is playing to save.{% endif %}
+  UltronBluetoothPair:
+    action:
+      - action: rest_command.ultron_media
+        data: { path: bt/pair }
+        response_variable: r
+      - stop: done
+        response_variable: r
+    speech:
+      text: >-
+        {% if action_response.status == 200 %}Ready to pair for three minutes. On your phone, open Bluetooth settings and choose Ultron.{% else %}Sorry, Bluetooth isn't working right now.{% endif %}
+  UltronMediaPause:
+    action:
+      - action: rest_command.ultron_media
+        data: { path: pause }
+    speech: { text: "Paused." }
+  UltronMediaResume:
+    action:
+      - action: rest_command.ultron_media
+        data: { path: resume }
+    speech: { text: "Resuming." }
+  UltronMediaStop:
+    action:
+      - action: rest_command.ultron_media
+        data: { path: stop }
+    speech: { text: "Stopped." }
+  UltronMediaVolume:
+    action:
+      - action: rest_command.ultron_media
+        data:
+          path: volume
+          body: "{{ {'level': level | int} | to_json }}"
+    speech: { text: "Volume {{ level | int }} percent." }
+  UltronMediaLouder:
+    action:
+      - action: rest_command.ultron_media
+        data: { path: volume, body: '{"delta": 10}' }
+    speech: { text: "Louder." }
+  UltronMediaQuieter:
+    action:
+      - action: rest_command.ultron_media
+        data: { path: volume, body: '{"delta": -10}' }
+    speech: { text: "Quieter." }
+
+automation:
+  - id: ultron_media_duck
+    alias: "Ultron: lower media while talking"
+    description: "Drops media volume to 30% while the voice assistant listens or speaks."
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: assist_satellite.ultron_assist_satellite
+        from: idle
+        id: busy
+      - trigger: state
+        entity_id: assist_satellite.ultron_assist_satellite
+        to: idle
+        id: done
+    conditions:
+      - condition: state
+        entity_id: sensor.ultron_media
+        state: [playing, paused, bluetooth]
+    actions:
+      - action: rest_command.ultron_media
+        data:
+          path: "{{ 'duck' if trigger.id == 'busy' else 'unduck' }}"

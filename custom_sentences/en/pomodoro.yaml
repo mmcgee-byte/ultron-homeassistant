@@ -1,0 +1,35 @@
+# Pomodoro voice commands. Handled by intent_script in packages/pomodoro.yaml.
+# Bare "pause", "resume", "stop" and "skip" stay with the media player (ultron_media.yaml),
+# so those commands must name the pomodoro here.
+language: en
+intents:
+  PomodoroStart:
+    data:
+      - sentences:
+          - "(start|begin) [a|the|my] <pomodoro>"
+  PomodoroPause:
+    data:
+      - sentences:
+          - "pause [the|my] <pomodoro>"
+  PomodoroResume:
+    data:
+      - sentences:
+          - "(resume|continue|unpause) [the|my] <pomodoro>"
+  PomodoroStop:
+    data:
+      - sentences:
+          - "(stop|cancel|end) [the|my] <pomodoro>"
+  PomodoroSkip:
+    data:
+      - sentences:
+          - "skip [the|this] [short|long] break"
+          - "skip [the|this|my] <pomodoro>"
+  PomodoroStatus:
+    data:
+      - sentences:
+          - "how much time is left [on [the|my] <pomodoro>]"
+          - "how much [time] is left [on [the|my] <pomodoro>]"
+          - "<pomodoro> status"
+expansion_rules:
+  # Whisper sometimes spells it differently.
+  pomodoro: "(pomodoro|pomodora|pomadoro|pomodoro timer)"

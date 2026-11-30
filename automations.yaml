@@ -1,0 +1,36 @@
+- id: ultron_reminder_voice_test_20261116
+  alias: 'Reminder: test Ultron voice (Mon 16 Nov, one-time)'
+  description: One-time reminder created by Claude. Disables itself after firing.
+  triggers:
+  - trigger: time
+    at: 09:00:00
+  conditions:
+  - condition: template
+    value_template: '{{ now().date() | string == ''2026-11-16'' }}'
+  actions:
+  - action: notify.mobile_app_iphone
+    data:
+      title: Ultron
+      message: 'Time to test Ultron: "Hey Jarvis, what time is it?", then "Hey Jarvis,
+        play rainy coffee shop" (video should fill the screen), "set the volume to
+        40 percent", "pause", "stop the music".'
+  - action: assist_satellite.announce
+    target:
+      entity_id: assist_satellite.ultron_assist_satellite
+    data:
+      message: 'Good morning. Time to test me. Try: Hey Jarvis, play rainy coffee
+        shop.'
+  - action: persistent_notification.create
+    data:
+      title: Test Ultron voice
+      message: '1) Test voice + media: "Hey Jarvis, play rainy coffee shop", volume,
+        pause, stop.
+
+        2) Stage 4 prep on the X1 Carbon touchscreen: turn on LAN Only mode and Developer
+        Mode; note IP address, access code, serial number. Then tell Claude.
+
+        3) Optional: copy the trained hey_ultron .tflite to ~/ultron/voice/lva/wakewords/.'
+  - action: automation.turn_off
+    target:
+      entity_id: automation.reminder_test_ultron_voice_mon_16_nov_one_time
+  mode: single
