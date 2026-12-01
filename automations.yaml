@@ -34,3 +34,35 @@
     target:
       entity_id: automation.reminder_test_ultron_voice_mon_16_nov_one_time
   mode: single
+- id: '1796070586976'
+  alias: 'Ultron: pause media during calls'
+  description: Pauses Ultron's ambiance while Nightwing's mic or camera is in use,
+    then resumes 30 seconds after the call ends.
+  triggers:
+  - trigger: template
+    value_template: '{{ is_state(''binary_sensor.nightwing_audio_input_in_use'', ''on'')
+      or is_state(''binary_sensor.nightwing_camera_in_use'', ''on'') }}'
+    for: 00:00:03
+  conditions:
+  - condition: state
+    entity_id: sensor.ultron_media
+    state: playing
+  actions:
+  - action: rest_command.ultron_media
+    data:
+      path: toggle
+  - wait_for_trigger:
+    - trigger: template
+      value_template: '{{ is_state(''binary_sensor.nightwing_audio_input_in_use'',
+        ''off'') and is_state(''binary_sensor.nightwing_camera_in_use'', ''off'')
+        }}'
+      for: 00:00:30
+    timeout: 04:00:00
+    continue_on_timeout: false
+  - condition: state
+    entity_id: sensor.ultron_media
+    state: paused
+  - action: rest_command.ultron_media
+    data:
+      path: toggle
+  mode: single
