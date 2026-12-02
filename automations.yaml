@@ -66,3 +66,142 @@
     data:
       path: toggle
   mode: single
+- id: '1796146151650'
+  alias: 'Calendars: refresh every 15 min (weekdays)'
+  description: Refreshes the three linked calendars every 15 minutes, 7 AM to 6 PM
+    on weekdays, so the 9 AM and 4 PM routines see recent changes.
+  triggers:
+  - trigger: time_pattern
+    minutes: /15
+  conditions:
+  - condition: time
+    after: 07:00:00
+    before: '18:00:00'
+    weekday:
+    - mon
+    - tue
+    - wed
+    - thu
+    - fri
+  actions:
+  - action: homeassistant.update_entity
+    target:
+      entity_id:
+      - calendar.matt_personal
+      - calendar.matt_work
+      - calendar.family
+  mode: single
+- id: '1796146224967'
+  alias: 'Ultron: 9 AM start of day'
+  description: Weekdays at 9. Waits (until noon) for Matt to be active at Nightwing
+    and off any call, then gives the daily log cue and today's meeting times only,
+    no titles.
+  triggers:
+  - trigger: time
+    at: 09:00:00
+  conditions:
+  - condition: time
+    weekday:
+    - mon
+    - tue
+    - wed
+    - thu
+    - fri
+  actions:
+  - if:
+    - condition: state
+      entity_id: binary_sensor.nightwing_active
+      state: 'off'
+    then:
+    - wait_for_trigger:
+      - trigger: state
+        entity_id: binary_sensor.nightwing_active
+        to: 'on'
+      timeout: 03:00:00
+      continue_on_timeout: false
+  - wait_template: '{{ is_state(''binary_sensor.nightwing_audio_input_in_use'', ''off'')
+      and is_state(''binary_sensor.nightwing_camera_in_use'', ''off'') }}'
+    timeout: 02:00:00
+    continue_on_timeout: false
+  - action: calendar.get_events
+    target:
+      entity_id:
+      - calendar.matt_personal
+      - calendar.matt_work
+      - calendar.family
+    data:
+      start_date_time: '{{ now().isoformat() }}'
+      end_date_time: '{{ today_at(''23:59'').isoformat() }}'
+    response_variable: agenda
+  - action: assist_satellite.announce
+    target:
+      entity_id: assist_satellite.ultron_assist_satellite
+    data:
+      message: '{% set ns = namespace(t=[], ad=0) %}{% for cal in agenda.values()
+        %}{% for e in cal.events %}{% if ''T'' in e.start %}{% set ns.t = ns.t + [(as_datetime(e.start)
+        | as_local).strftime(''%H:%M'')] %}{% else %}{% set ns.ad = ns.ad + 1 %}{%
+        endif %}{% endfor %}{% endfor %}{% set times = ns.t | unique | sort | list
+        %}{% set sp = namespace(s=[]) %}{% for x in times %}{% set d = today_at(x)
+        %}{% set sp.s = sp.s + [d.strftime(''%-I'') if d.minute == 0 else d.strftime(''%-I:%M'')]
+        %}{% endfor %}Good morning. Daily log time. {% if times | length == 0 %}No
+        meetings on the calendar today.{% elif times | length == 1 %}One meeting today,
+        at {{ sp.s[0] }}.{% else %}{{ times | length }} meetings today, at {{ sp.s[:-1]
+        | join('', '') }} and {{ sp.s[-1] }}.{% endif %}{% if ns.ad > 0 %} Plus {{
+        ns.ad }} all-day item{{ ''s'' if ns.ad > 1 else '''' }}.{% endif %}'
+  mode: single
+- id: '1796146263951'
+  alias: 'Ultron: 4 PM close-out'
+  description: Weekdays at 4, only if Matt is active at Nightwing. Waits for any call
+    to end, gives the journal migration cue and the first event time for the next
+    workday (no titles), then fades out ambiance.
+  triggers:
+  - trigger: time
+    at: '16:00:00'
+  conditions:
+  - condition: time
+    weekday:
+    - mon
+    - tue
+    - wed
+    - thu
+    - fri
+  - condition: state
+    entity_id: binary_sensor.nightwing_active
+    state: 'on'
+  actions:
+  - wait_template: '{{ is_state(''binary_sensor.nightwing_audio_input_in_use'', ''off'')
+      and is_state(''binary_sensor.nightwing_camera_in_use'', ''off'') }}'
+    timeout: 01:00:00
+    continue_on_timeout: false
+  - variables:
+      nextday: '{{ (today_at(''00:00'') + timedelta(days=3 if now().weekday() == 4
+        else 1)).isoformat() }}'
+      dayname: '{{ ''Monday'' if now().weekday() == 4 else ''tomorrow'' }}'
+  - action: calendar.get_events
+    target:
+      entity_id:
+      - calendar.matt_personal
+      - calendar.matt_work
+      - calendar.family
+    data:
+      start_date_time: '{{ nextday }}'
+      end_date_time: '{{ (as_datetime(nextday) + timedelta(days=1)).isoformat() }}'
+    response_variable: nextagenda
+  - action: assist_satellite.announce
+    target:
+      entity_id: assist_satellite.ultron_assist_satellite
+    data:
+      message: '{% set ns = namespace(t=[]) %}{% for cal in nextagenda.values() %}{%
+        for e in cal.events %}{% if ''T'' in e.start %}{% set ns.t = ns.t + [(as_datetime(e.start)
+        | as_local).strftime(''%H:%M'')] %}{% endif %}{% endfor %}{% endfor %}{% set
+        times = ns.t | sort | list %}Time to wrap up. Migrate today''s tasks in your
+        journal. {% if times | length > 0 %}{% set d = today_at(times[0]) %}First
+        thing {{ dayname }} is at {{ d.strftime(''%-I'') if d.minute == 0 else d.strftime(''%-I:%M'')
+        }}.{% else %}Nothing on the calendar {{ dayname }} yet.{% endif %}'
+  - if:
+    - condition: state
+      entity_id: sensor.ultron_media
+      state: playing
+    then:
+    - action: script.ultron_media_fade_out
+  mode: single
